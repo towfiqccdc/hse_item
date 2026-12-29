@@ -153,17 +153,30 @@ function tree(rows){
   }).filter(([,subs])=>subs.length);
 }
 /* one coloured section per main category; sub-categories become stacked blocks inside it */
-function treeHtml(rows,tbl,{pic=true}={}){
+/* "+ Add item" on a main category header */
+const addBtn=cat=>`<button type="button" class="btn tiny" data-addcat="${cat}">+ ${t('add_item')}</button>`;
+function treeHtml(rows,tbl,{pic=true,add=false}={}){
   return tree(rows).map(([top,subs])=>{
     const all=subs.flatMap(([,a])=>a), hasKids=kids(top.id).length>0;
     const body=subs.map(([c,a])=>hasKids?subBlock(c.id===top.id?t('other'):c.name,`${fmtNum(sum(a))} ${t('units')}`,tbl(a),'',pic&&c.id!==top.id?c:null):tbl(a)).join('');
-    return section(top,body,{pic:pic&&!hasKids,count:`${fmtNum(sum(all))} ${t('units')}`});
+    return section(top,body,{pic:pic&&!hasKids,count:`${fmtNum(sum(all))} ${t('units')}`,actions:add?addBtn(top.id):''});
   }).join('');
 }
 
 /* ---------- inventory ---------- */
-function totalNote(g){
-  if(g.length<2)return '';
+/* rows that look the same (size, place, condition, due date) show as one line; the saved entries stay separate */
+const mergeLines=g=>[...groupBy(g,r=>JSON.stringify([r.size||'',canonPlace(r.location),r.health,r.due_date||''])).values()];
+/* a merged line was clicked: choose which saved entry to edit */
+function openMerged(ids){
+  const a=ids.map(id=>S.rows.find(r=>r.id===id)).filter(Boolean);
+  if(!a.length)return;
+  dlg.innerHTML=`<div class="dh">${esc(a[0].item_name)}</div><div class="db" style="display:block"><p class="hint">${t('merged_hint',a.length)}</p>${a.map((r,i)=>
+    `<button type="button" class="btn mline" data-edit="${r.id}"><b>${qtyText(r)}</b><span>${esc([r.make_model,r.remarks].filter(Boolean).join(' · ')||t('no_details'))}</span><em>${t('edit')}</em></button>`).join('')}</div><div class="dfoot"><button type="button" class="btn" id="m_close">${t('close')}</button></div>`;
+  $('#m_close').onclick=()=>dlg.close();
+  dlg.showModal();
+}
+function totalNote(g,lines){
+  if(lines<2)return '';
   const u=esc(g[0].unit),sz=new Map();
   g.forEach(r=>sz.set(r.size||'',(sz.get(r.size||'')||0)+Number(r.quantity)));
   return `<small>${t('total')} ${fmtNum(sum(g))} ${u}</small>`+(sz.size>1?`<small>${[...sz].map(([k,n])=>`${fmtNum(n)} ${u}${k?` (${esc(k)})`:''}`).join(' · ')}</small>`:'');
@@ -171,22 +184,45 @@ function totalNote(g){
 function invTable(a){
   a=a.slice().sort((x,y)=>x.item_name.localeCompare(y.item_name)||(isReserved(x.location)-isReserved(y.location))||cmpSize(x,y)||String(x.location).localeCompare(String(y.location)));   // other places first, Fire Fighting Room (reserve) lines together at the end
   return `<div class="tw"><table class="tbl"><thead><tr><th>${t('instrument')}</th><th class="num">${t('qty')}</th><th>${t('place')}</th></tr></thead><tbody>${
-    [...groupBy(a,r=>r.item_name)].map(([name,g])=>g.map((r,i)=>`<tr class="${i===0?'first':''}">${i===0?`<td class="inm" rowspan="${g.length}">${isLoto(g[0])?`<div class="inmw">${itemThumb(g[0])}<div class="inmt">${esc(name)}${totalNote(g)}</div></div>`:`${esc(name)}${totalNote(g)}`}</td>`:''}<td class="num e" data-edit="${r.id}">${qtyText(r)}</td><td class="e" data-edit="${r.id}">${esc(r.location||'—')}${rsv(r)}${bkp(r)}${ATTN.includes(r.health)?` ${chip(r.health)}`:''}</td></tr>`).join('')).join('')}</tbody></table></div>`;
+    [...groupBy(a,r=>r.item_name)].map(([name,g])=>mergeLines(g).map((m,i,all)=>{const r=m[0],edit=m.length>1?`data-merged="${m.map(x=>x.id).join(',')}"`:`data-edit="${r.id}"`;return `<tr class="${i===0?'first':''}">${i===0?`<td class="inm" rowspan="${all.length}">${isLoto(g[0])?`<div class="inmw">${itemThumb(g[0])}<div class="inmt">${esc(name)}${totalNote(g,all.length)}</div></div>`:`${esc(name)}${totalNote(g,all.length)}`}</td>`:''}<td class="num e" ${edit}>${qtyText({...r,quantity:sum(m)})}</td><td class="e" ${edit}>${esc(r.location||'—')}${rsv(r)}${bkp(r)}${ATTN.includes(r.health)?` ${chip(r.health)}`:''}</td></tr>`}).join('')).join('')}</tbody></table></div>`;
 }
+/* big title bar above each of the two groups */
+const groupTitle=(cls,title,sub,units,action='')=>`<div class="grp ${cls}"><div><h2>${title}</h2><p>${sub}</p></div><span class="gn">${fmtNum(units)} ${t('units')}</span>${action}</div>`;
+
+/* ---------- Store Room: everything in storage, kept apart from what is in use ---------- */
+const STORE_PLACE='Store Room';
+const storeCat=()=>topCats().find(c=>/^store( room)?$/i.test(c.name.trim()));
+const isStored=r=>{const c=catById(r.category_id);return canonPlace(r.location)===STORE_PLACE||!!(c&&storeCat()&&rootOf(c).id===storeCat().id)};
+function storeHtml(rows){
+  if(!rows.length&&S.q.trim())return '';
+  /* one block per category, with the same picture that category has in the in-use list */
+  const body=tree(rows).flatMap(([top,subs])=>subs.map(([c,a])=>
+    subBlock(catPath(c),`${fmtNum(sum(a))} ${t('units')}`,invTable(a),'',{id:c.id,photo_path:c.photo_path||top.photo_path}))).join('');
+  return groupTitle('stored',t('grp_stored'),t('grp_stored_sub'),sum(rows),`<button type="button" class="btn" data-addstore="1">+ ${t('add_item')}</button>`)+
+    (body?`<section class="cat nopic" style="--c:${esc(storeCat()?.color||'#47648a')}"><div class="cbody">${body}</div></section>`:`<div class="empty">${t('store_empty')}</div>`);
+}
+
 /* a main category that exists but has no item types yet (e.g. a new "Store") still gets its place */
 function emptyCats(){
   if(S.q.trim())return '';
   const hasTypes=c=>S.types.some(x=>x.category_id===c.id);
-  return topCats().filter(c=>!hasTypes(c)&&!kids(c.id).some(hasTypes)).map(c=>
+  return topCats().filter(c=>c.id!==storeCat()?.id&&!hasTypes(c)&&!kids(c.id).some(hasTypes)).map(c=>
     section(c,`<div class="empty" style="margin:14px">${t('cat_empty')}<br><button class="btn tiny" style="margin-top:12px" data-newtype="${c.id}">+ ${t('add_type')}</button></div>`,{pic:false})).join('');
 }
 function vInv(v){
   const q=S.q.trim().toLowerCase();
   const rows=siteRows().filter(r=>!q||`${r.item_name} ${r.location} ${r.size||''} ${r.make_model||''} ${r.remarks||''}`.toLowerCase().includes(q));
-  const secs=treeHtml(rows,invTable)+emptyCats();
+  const used=rows.filter(r=>!isStored(r)),usedSecs=treeHtml(used,invTable,{add:true})+emptyCats();
+  const kept=rows.filter(isStored);
+  /* one group on screen at a time; while searching, jump to the group that has the matches */
+  let grp=S.grp||'use';
+  if(q&&grp==='use'&&!used.length&&kept.length)grp='stored';
+  if(q&&grp==='stored'&&!kept.length&&used.length)grp='use';
+  const tabs=`<div class="gtabs">${[['use',t('grp_use'),used],['stored',t('tab_stored'),kept]].map(([k,n,a])=>`<button type="button" data-grp="${k}" class="${k}${grp===k?' on':''}" aria-pressed="${grp===k}">${n}<b>${fmtNum(sum(a))}</b></button>`).join('')}</div>`;
+  const secs=grp==='stored'?storeHtml(kept):(usedSecs?groupTitle('use',t('grp_use'),t('grp_use_sub'),sum(used))+usedSecs:'');
   v.innerHTML=head(t('inventory'),t('page_inv_sub'))+siteSelect()+
    `<div class="bar"><input type="search" id="q" placeholder="${esc(t('search'))}" value="${esc(S.q)}" class="grow">
-     <button class="btn" id="exp">${t('export')}</button><button class="btn primary" id="add">+ ${t('add_item')}</button></div>`+
+     <button class="btn" id="exp">${t('export')}</button>${grp==='stored'?'':`<button class="btn primary" id="add">+ ${t('add_item')}</button>`}</div>`+tabs+
    (secs||`<div class="empty">${siteRows().length?t('no_rows'):t('no_rows_add')}</div>`);
 }
 
@@ -218,6 +254,13 @@ const byName=(a,b)=>a.name.localeCompare(b.name);
 let lineUid=0;
 const newDraft=(keep={})=>({site:S.site,by:S.name,step:'form',cat:'',sub:'',type:'',f:{},cart:[],lines:[],tot:{},...keep});
 const D=()=>S.draft||(S.draft=newDraft());
+/* "Listed under" choices: only the blocks of the item's own main category */
+function dispChoices(catId){
+  const c=catById(catId),top=c&&rootOf(c);
+  if(!top||!kids(top.id).length)return [];
+  return [...kids(top.id).map(k=>[k.id,catPath(k)]),[top.id,`${top.name} › ${t('other')}`]];
+}
+const dispHint=list=>list.some(([id])=>canonPlace(catById(id).name)==='Fire Fighting Room')?t('listed_hint'):'';
 const leavesOf=top=>[top,...kids(top.id)].filter(c=>S.types.some(x=>x.category_id===c.id));
 const siteOpts=sel=>{const g=(k,l)=>{const a=S.sites.filter(s=>s.kind===k);return a.length?`<optgroup label="${esc(l)}">${a.map(s=>`<option value="${s.id}" ${s.id===sel?'selected':''}>${esc(s.name)}</option>`).join('')}</optgroup>`:''};return g('office',t('grp_office'))+g('rig',t('grp_rig'))};
 const opt=(v,label,sel)=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(label)}</option>`;
@@ -234,10 +277,9 @@ function itemFields(x){
     <div class="full"><label>${t('stored_at')}</label>${placeField(F,inp)}<span class="hint">${t('loc_note')}</span></div>
     ${x.tracks_due_date?`<div><label>${t('mfg')}</label>${inp('mfg','date')}</div><div><label>${t('due')}</label>${inp('due','date')}<span class="hint">${t('due_note')}</span></div>`:''}
     <div class="full mhead">${t('more_details')}</div>
-      <div><label>${t('model')}</label>${inp('model','text')}</div>
+      <div><label>${t('model')} <span class="hint">· ${t('optional')}</span></label>${inp('model','text')}</div>
       <div><label>${t('remarks')}</label>${inp('rem','text')}</div>
-      <div><label>${t('status')}</label><select data-ff="status">${['in_service','damaged','out_of_service'].map(z=>opt(z,t('s_'+z),F.status||'in_service')).join('')}</select></div>
-      <div><label>${t('listed_under')}</label><select data-ff="disp"><option value="">${t('listed_default')}</option>${catFlat().map(c=>opt(c.id,catPath(c),F.disp)).join('')}</select><span class="hint">${t('listed_hint')}</span></div>
+      ${(list=>list.length?`<div><label>${t('listed_under')}</label><select data-ff="disp"><option value="">${t('listed_default')}</option>${list.map(([id,name])=>opt(id,name,F.disp)).join('')}</select><span class="hint">${dispHint(list)}</span></div>`:'')(dispChoices(x.category_id))}
     </div>`;
 }
 const IC_EDIT='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
@@ -328,7 +370,7 @@ function addToList(){
   if(x.uses_size&&!size)return toast(t('need_size',x.name));
   if(!loc)return toast(t('need_loc',x.name));
   const line={id:d.editing||++lineUid,type:x,cat:catById(x.category_id),qty,size:x.uses_size?size:'',loc,
-    mfg:x.tracks_due_date?(F.mfg||''):'',due:x.tracks_due_date?(F.due||''):'',model:(F.model||'').trim(),rem:(F.rem||'').trim(),status:F.status||'in_service',disp:F.disp||''};
+    mfg:x.tracks_due_date?(F.mfg||''):'',due:x.tracks_due_date?(F.due||''):'',model:(F.model||'').trim(),rem:(F.rem||'').trim(),status:F.status||'in_service',disp:dispChoices(x.category_id).some(([id])=>id===F.disp)?F.disp:''};
   const i=d.editing?d.cart.findIndex(l=>l.id===d.editing):-1;
   if(i>=0)d.cart[i]=line;else d.cart.push(line);
   d.editing=null;d.lastLoc=loc;d.flash=line.id;d.type='';d.f={};toast(t('added_list'));render();
@@ -416,23 +458,53 @@ const dlgFoot=(extra='',again='')=>`<div class="df">${extra}<span class="sp"></s
 const lockBtns=on=>dlg.querySelectorAll('button').forEach(b=>b.disabled=on);
 
 /* item-type drop-down grouped by category › sub-category */
-const typeOpts=sel=>catFlat().map(c=>{const ts=S.types.filter(x=>x.category_id===c.id);return ts.length?`<optgroup label="${esc(catPath(c))}">${ts.map(x=>`<option value="${x.id}" ${x.id===sel?'selected':''}>${esc(x.name)}</option>`).join('')}</optgroup>`:''}).join('');
+/* type-to-search item box in the Add / Edit dialog; `cat` limits it to one main category */
+function itemCombo(cat,onPick){
+  const inp=$('#i_pick'),list=$('#i_list'),val=$('#i_type');
+  const pool=()=>catFlat().filter(c=>!cat||c.id===cat||c.parent_id===cat).flatMap(c=>S.types.filter(x=>x.category_id===c.id).sort(byName));
+  const close=()=>{list.hidden=true;inp.setAttribute('aria-expanded','false')};
+  const choose=id=>{const x=S.types.find(y=>y.id===id);if(!x)return;inp.value=x.name;val.value=id;close();onPick()};
+  inp.oninput=()=>{
+    const q=inp.value.trim().toLowerCase();
+    const exact=pool().find(x=>x.name.toLowerCase()===q);val.value=exact?exact.id:'';onPick();
+    if(!q)return close();
+    const hit=pool().filter(x=>`${x.name} ${typePath(x)}`.toLowerCase().includes(q));
+    list.innerHTML=hit.length?hit.map((x,i)=>`<button type="button" class="pl-o${i?'':' on'}" role="option" data-tid="${x.id}"><i style="background:${esc(typeColor(x))}"></i><span>${esc(x.name)}</span><small>${esc(typePath(x))}</small></button>`).join(''):`<div class="pl-none">${t('no_match',esc(inp.value.trim()))}</div>`;
+    list.hidden=false;inp.setAttribute('aria-expanded','true');
+  };
+  list.onmousedown=e=>e.preventDefault();   // keep the cursor in the box while clicking
+  list.onclick=e=>{const b=e.target.closest('[data-tid]');if(b)choose(b.dataset.tid)};
+  inp.onblur=close;
+  inp.onkeydown=e=>{
+    if(e.isComposing)return;
+    const os=[...list.querySelectorAll('.pl-o')];
+    if(e.key==='Enter'){e.preventDefault();const o=!list.hidden&&os.find(z=>z.classList.contains('on'));if(o)choose(o.dataset.tid)}
+    else if(e.key==='Escape'&&!list.hidden){e.preventDefault();close()}
+    else if((e.key==='ArrowDown'||e.key==='ArrowUp')&&!list.hidden&&os.length){
+      e.preventDefault();let i=os.findIndex(o=>o.classList.contains('on'));
+      i=(i+(e.key==='ArrowDown'?1:-1)+os.length)%os.length;
+      os.forEach((o,n)=>o.classList.toggle('on',n===i));os[i].scrollIntoView({block:'nearest'});
+    }
+  };
+}
 const catOpts=(sel,skip)=>catFlat().filter(c=>c.id!==skip).map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(catPath(c))}</option>`).join('');
 
 async function openItem(id,pre={}){
   let r={site_id:S.site,item_type_id:'',location:'',quantity:1,size:'',make_model:'',mfg_date:'',due_date:'',status:'in_service',remarks:'',...pre};
   if(id){const {data,error}=await sb.from('inventory').select('*').eq('id',id).single();if(error)return fail(error);r=data}
+  const inCat=S.types.filter(x=>{const c=catById(x.category_id);return c&&(c.id===r.cat||c.parent_id===r.cat)});
+  const only=!id&&inCat.length?r.cat:'';
+  if(only&&inCat.length===1&&!r.item_type_id)r.item_type_id=inCat[0].id;
   dlg.innerHTML=`<form id="f" method="dialog">
    <div class="dh">${id?t('item_edit'):t('item_new')}</div>
    <div class="db">
-    <div class="full"><label>${t('item')}</label><select id="i_type" required><option value="">${t('pick')}</option>${typeOpts(r.item_type_id)}</select></div>
+    <div class="full"><label for="i_pick">${t('item')}</label><div class="combo"><input type="text" id="i_pick" role="combobox" aria-expanded="false" aria-controls="i_list" autocomplete="off" placeholder="${esc(t('item_search'))}" value="${esc(S.types.find(x=>x.id===r.item_type_id)?.name||'')}"><div id="i_list" class="pl" role="listbox" hidden></div></div><input type="hidden" id="i_type" value="${esc(S.types.some(x=>x.id===r.item_type_id)?r.item_type_id:'')}"></div>
     <div><label>${t('site')}</label><select id="i_site">${S.sites.map(s=>`<option value="${s.id}" ${s.id===r.site_id?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
     <div><label>${t('place')}</label><input type="text" id="i_loc" list="locs" value="${esc(r.location)}"><datalist id="locs"></datalist></div>
     <div><label>${t('qty')}</label><input type="number" id="i_qty" min="0" step="any" value="${r.quantity}" required></div>
     <div id="w_size"><label>${t('size')} <span class="hint">· ${t('size_hint')}</span></label><input type="text" id="i_size" list="sizes" value="${esc(r.size||'')}"><datalist id="sizes">${[...new Set(S.rows.map(x=>x.size).filter(Boolean))].sort((a,b)=>parseFloat(a)-parseFloat(b)).map(s=>`<option value="${esc(s)}">`).join('')}</datalist></div>
-    <div><label>${t('status')}</label><select id="i_status">${['in_service','damaged','out_of_service'].map(s=>`<option value="${s}" ${s===r.status?'selected':''}>${t('s_'+s)}</option>`).join('')}</select></div>
-    <div><label>${t('model')}</label><input type="text" id="i_model" value="${esc(r.make_model||'')}"></div>
-    <div class="full"><label>${t('listed_under')} <span class="hint">· ${t('listed_hint')}</span></label><select id="i_disp"><option value="">${t('listed_default')}</option>${catFlat().map(c=>`<option value="${c.id}" ${c.id===r.display_category_id?'selected':''}>${esc(catPath(c))}</option>`).join('')}</select></div>
+    <div><label>${t('model')} <span class="hint">· ${t('optional')}</span></label><input type="text" id="i_model" value="${esc(r.make_model||'')}"></div>
+    <div class="full" id="w_disp"><label for="i_disp">${t('listed_under')} <span class="hint" id="h_disp"></span></label><select id="i_disp"></select></div>
     <div id="w_mfg"><label>${t('mfg')}</label><input type="date" id="i_mfg" value="${r.mfg_date||''}"></div>
     <div id="w_due"><label>${t('due')} <span class="hint">· ${t('due_hint')}</span></label><input type="date" id="i_due" value="${r.due_date||''}"></div>
     <div class="full"><label>${t('remarks')}</label><textarea id="i_rem">${esc(r.remarks||'')}</textarea></div>
@@ -444,7 +516,20 @@ async function openItem(id,pre={}){
   const applyType=()=>{const x=S.types.find(y=>y.id===$('#i_type').value),sh=(i,on)=>{$(i).style.display=on?'':'none'};
     sh('#w_size',!!(x&&x.uses_size)||!!$('#i_size').value);
     const dt=!!(x&&x.tracks_due_date)||!!$('#i_due').value||!!$('#i_mfg').value;sh('#w_mfg',dt);sh('#w_due',dt)};
-  $('#i_type').onchange=applyType;applyType();
+  let disp=r.display_category_id||'';
+  const fillDisp=()=>{
+    const x=S.types.find(y=>y.id===$('#i_type').value),list=dispChoices(x?x.category_id:only);
+    /* keep a saved choice from another category, so editing does not silently move the line */
+    if(x&&x.id===r.item_type_id&&r.display_category_id&&!list.some(([v])=>v===r.display_category_id)){
+      const c=catById(r.display_category_id);if(c)list.push([c.id,catPath(c)]);
+    }
+    const cur=list.some(([v])=>v===disp)?disp:'';
+    $('#i_disp').innerHTML=`<option value="">${t('listed_default')}</option>`+list.map(([v,name])=>`<option value="${v}" ${v===cur?'selected':''}>${esc(name)}</option>`).join('');
+    $('#h_disp').textContent=dispHint(list)?'· '+dispHint(list):'';
+    $('#w_disp').style.display=list.length?'':'none';
+  };
+  $('#i_disp').onchange=()=>{disp=$('#i_disp').value};
+  itemCombo(only,()=>{applyType();fillDisp()});applyType();fillDisp();
   if(id)$('#i_del').onclick=async()=>{
     const by=$('#i_by').value.trim();if(!by)return toast(t('req_name'));
     if(!confirm(t('confirm_del')))return;
@@ -458,13 +543,13 @@ async function openItem(id,pre={}){
     lockBtns(true);
     const payload={site_id:$('#i_site').value,item_type_id:$('#i_type').value,location:$('#i_loc').value.trim(),quantity:Number($('#i_qty').value),
       size:$('#i_size').value.trim()||null,display_category_id:$('#i_disp').value||null,
-      make_model:$('#i_model').value.trim()||null,mfg_date:$('#i_mfg').value||null,due_date:$('#i_due').value||null,status:$('#i_status').value,
+      make_model:$('#i_model').value.trim()||null,mfg_date:$('#i_mfg').value||null,due_date:$('#i_due').value||null,status:r.status||'in_service',
       remarks:$('#i_rem').value.trim()||null,updated_by:by};
     const {error}=id?await sb.from('inventory').update(payload).eq('id',id):await sb.from('inventory').insert(payload);
     if(error){fail(error);lockBtns(false);return}
     toast(t('saved'));S.site=payload.site_id;localStorage.setItem('hse_site',S.site);
     await load();closeDlg();
-    if(again)openItem(null,{site_id:payload.site_id,item_type_id:payload.item_type_id});
+    if(again)openItem(null,{site_id:payload.site_id,item_type_id:payload.item_type_id,location:pre.location||'',cat:pre.cat});
   };
   dlg.querySelector('#f').onsubmit=e=>{e.preventDefault();save(false)};
   if(!id)$('#i_again').onclick=()=>save(true);
@@ -565,8 +650,9 @@ function exportCsv(){
 }
 function go(view){if(view==='add'&&S.draft&&S.draft.step==='done')S.draft=newDraft({site:S.draft.site,by:S.draft.by});S.view=view;history.replaceState(null,'','#'+view);if(view==='history')loadLog();else render()}
 document.addEventListener('click',e=>{
-  const el=e.target.closest('[data-v],[data-lang],[data-att],[data-edit],[data-catpic],[data-ipic],[data-ilook],[data-lbx],[data-addopt],[data-newtype],[data-dstep],[data-dadd],[data-drm],[data-dconfirm],[data-dagain],[data-dview],[data-dclear],[data-pick],[data-unpick],[data-dedit],[data-undo],#add,#exp');if(!el)return;
+  const el=e.target.closest('[data-v],[data-grp],[data-lang],[data-att],[data-edit],[data-merged],[data-catpic],[data-ipic],[data-ilook],[data-lbx],[data-addopt],[data-newtype],[data-addcat],[data-addstore],[data-dstep],[data-dadd],[data-drm],[data-dconfirm],[data-dagain],[data-dview],[data-dclear],[data-pick],[data-unpick],[data-dedit],[data-undo],#add,#exp');if(!el)return;
   if(el.dataset.v)return go(el.dataset.v);
+  if(el.dataset.grp){S.grp=el.dataset.grp;return render()}
   if(el.dataset.lang){S.lang=el.dataset.lang;localStorage.setItem('hse_lang',S.lang);setConn(!S.error);return render()}
   if(el.dataset.att){S.att=el.dataset.att;return render()}
   if(el.dataset.edit)return openItem(el.dataset.edit);
@@ -587,6 +673,9 @@ document.addEventListener('click',e=>{
   if(el.dataset.dview!==undefined){const sid=D().site;S.draft=null;if(sid)S.site=sid;return go('inventory')}
   if(el.dataset.dclear!==undefined){if(!confirm(t('confirm_clear')))return;S.draft=newDraft({site:D().site,by:D().by,lastLoc:D().lastLoc});return render()}
   if(el.dataset.newtype)return openType(null,{category_id:el.dataset.newtype});
+  if(el.dataset.merged)return openMerged(el.dataset.merged.split(','));
+  if(el.dataset.addstore)return openItem(null,{location:STORE_PLACE});
+  if(el.dataset.addcat)return openItem(null,{cat:el.dataset.addcat});
   if(el.id==='add')return openItem();
   if(el.id==='exp')return exportCsv();
 });

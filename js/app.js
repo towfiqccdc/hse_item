@@ -193,13 +193,30 @@ const groupTitle=(cls,title,sub,units,action='')=>`<div class="grp ${cls}"><div>
 const STORE_PLACE='Store Room';
 const storeCat=()=>topCats().find(c=>/^store( room)?$/i.test(c.name.trim()));
 const isStored=r=>{const c=catById(r.category_id);return canonPlace(r.location)===STORE_PLACE||!!(c&&storeCat()&&rootOf(c).id===storeCat().id)};
+/* ---------- Slings and lifting belts: a special store category, shown as a spreadsheet (No. / Name / Dimension / Pcs), no pictures ---------- */
+/* exact Chinese/English wording from Sling.xlsx: key = s(ling) or b(elt) + the numbers in the dimension; value = [name, dimension, pcs in the sheet] */
+const XL_TEXT={"s:13x3000x10":[["钢套插编2环钩组装吊索总成 Steel sleeve insertion, 2-ring hook assembly, sling assembly","φ13 3000mm 10kN 环形插编挤压",12]],"s:20x5000x15":[["钢套插编2环钩组装吊索总成 Steel sleeve insertion, 2-ring hook assembly, sling assembly","φ20 5000mm 15kN 环形插编挤压",12]],"s:16x4000x20":[["4环钩吊索总成4-ring hook sling assembly","φ16 4000mm 20kN 环形插编挤压",12]],"s:29x6000x83":[["环形吊索总成 Circular sling assembly","φ29 6000mm 83kN 环形插编挤压",4]],"s:16x9000x39":[["环形吊索总成 Circular sling assembly","φ16 9000mm 39kN 环形插编挤压",12]],"s:22x9000x39":[["环形吊索总成Circular sling assembly","φ22 9000mm 39kN 环形插编挤压",4]],"s:35x12000x147":[["环形吊索总成Circular sling assembly","φ35 12000mm 147kN 环形插编挤压",4]],"s:16x12000x40":[["环形吊索总成Circular sling assembly","φ16 12000mm 40kN 环形插编挤压 （一端带吊钩）",12]],"s:13x4000x15":[["组装吊索总成Assemble the sling assembly","φ13 4000mm 15kN 环形插编挤压",12]],"s:13x6000x15":[["环形吊索总成 Circular sling assembly","φ13 6000mm 15kN 环形插编挤压",12]],"s:13x9000x16":[["组装吊索总成Assemble the sling assembly","φ13 9000mm 16kN 环形插编挤压",12]],"s:29x12000x70":[["环形吊索总成 Circular sling assembly","φ29 12000mm 70kN 环形插编挤压",4]],"s:38x12000x113":[["环形吊索总成Circular sling assembly","φ38 12000mm 113kN 环形插编挤压",4]],"b:1x4000":[["吊带 Lifting belt","1t 4000mm",4]],"b:1x3000":[["吊带 Lifting belt","1t 3000mm",4]],"b:1x2000":[["吊带 Lifting belt","1t 2000mm",3]],"b:1x1000":[["吊带 Lifting belt","1.0t 1000mm",4]],"b:2x1000":[["吊带 Lifting belt","2t 1000mm",4]],"b:2x2000":[["吊带 Lifting belt","2t 2000mm",4]],"b:2x3000":[["吊带 Lifting belt","2t 3000mm",3]],"b:2x4000":[["吊带 Lifting belt","2t 4000mm",4]],"b:3x2000":[["吊带 Lifting belt","3t 2000mm",4]],"b:3x3000":[["吊带 Lifting belt","3t 3000mm",4]],"b:3x4000":[["吊带 Lifting belt","3t 4000mm",4]],"b:3x6000":[["吊带 Lifting belt","3t 6000mm",4]],"b:5x2000":[["吊带 Lifting belt","5.0t 2000mm",4]],"b:5x3000":[["吊带 Lifting belt","5.0t 3000mm",4]],"b:5x4000":[["吊带 Lifting belt","5.0t 4000mm",4]],"b:5x6000":[["吊带 Lifting belt","5.0t 6000mm",4]],"b:5x8000":[["吊带 Lifting belt","5t 8000mm",1],["扁平吊带 Lifting belt","5t 8000mm",3]]};
+const xlText=r=>{const c=catById(r.category_id),k=(c&&/sling/i.test(c.name)?'s:':'b:')+(String(r.size||'').match(/\d+(?:\.\d+)?/g)||[]).map(Number).join('x');
+  const a=XL_TEXT[k]||[],hit=a.find(x=>x[2]===Number(r.quantity))||a[0];return hit?[hit[0],hit[1],Object.values(XL_TEXT).flat().indexOf(hit)]:[r.item_name,r.size||'—',999]};
+const isShackle=r=>{const c=catById(r.category_id);return (!!c&&/^shackles?$/i.test(c.name.trim()))||/^(chain\s*hoists?|stainless steel fall arrest lanyard)$/i.test(String(r.item_name||'').trim())};   // also chain hoist and stainless steel lanyard
+const isSheetCat=c=>/^(slings?|lifting belts?)$/i.test(c.name.trim());
+const bySize=(a,b)=>String(a.size||'').localeCompare(String(b.size||''),'en',{numeric:true});
+function sheetTable(c,a){
+  const lines=a.slice().sort((x,y)=>xlText(x)[2]-xlText(y)[2]||bySize(x,y)).map(r=>[r]);   // same row order as the Excel sheet
+  return `<div class="xl"><div class="xlh"><span>${/sling/i.test(c.name)?'吊索 Sling':'吊带 Lifting Belt'}</span><small>${fmtNum(sum(a))} ${t('units')}</small></div><div class="tw"><table class="xlt"><thead><tr><th class="no">序号 No.</th><th>材料名称 Chinese/ English Name</th><th>型号（图件号） Description (Part No)</th><th class="num">数量 Qty</th></tr></thead><tbody>${
+    lines.map((m,i)=>{const r=m[0],edit=m.length>1?`data-merged="${m.map(x=>x.id).join(',')}"`:`data-edit="${r.id}"`;
+      return `<tr class="e" ${edit}><td class="no">${i+1}</td><td>${esc(xlText(r)[0])}${ATTN.includes(r.health)?` ${chip(r.health)}`:''}</td><td>${esc(xlText(r)[1])}</td><td class="num">${fmtNum(sum(m))}</td></tr>`}).join('')
+  }</tbody><tfoot><tr><td></td><td colspan="2">${t('total')}</td><td class="num">${fmtNum(sum(a))}</td></tr></tfoot></table></div></div>`;
+}
 function storeHtml(rows){
   if(!rows.length&&S.q.trim())return '';
-  /* one block per category, with the same picture that category has in the in-use list */
-  const body=tree(rows).flatMap(([top,subs])=>subs.map(([c,a])=>
+  /* slings and lifting belts first, as spreadsheets; every other category keeps its block with picture */
+  const isSheet=r=>{const c=catById(r.category_id);return !!c&&isSheetCat(c)};
+  const sheets=catFlat().filter(isSheetCat).map(c=>[c,rows.filter(r=>r.category_id===c.id)]).filter(([,a])=>a.length).map(([c,a])=>sheetTable(c,a)).join('');
+  const body=tree(rows.filter(r=>!isSheet(r))).flatMap(([top,subs])=>subs.map(([c,a])=>
     subBlock(catPath(c),`${fmtNum(sum(a))} ${t('units')}`,invTable(a),'',{id:c.id,photo_path:c.photo_path||top.photo_path}))).join('');
   return groupTitle('stored',t('grp_stored'),t('grp_stored_sub'),sum(rows),`<button type="button" class="btn" data-addstore="1">+ ${t('add_item')}</button>`)+
-    (body?`<section class="cat nopic" style="--c:${esc(storeCat()?.color||'#47648a')}"><div class="cbody">${body}</div></section>`:`<div class="empty">${t('store_empty')}</div>`);
+    (body?`<section class="cat nopic" style="--c:${esc(storeCat()?.color||'#47648a')}"><div class="cbody">${body}</div></section>`:(sheets?'':`<div class="empty">${t('store_empty')}</div>`))+sheets;
 }
 
 /* a main category that exists but has no item types yet (e.g. a new "Store") still gets its place */
@@ -213,7 +230,7 @@ function vInv(v){
   const q=S.q.trim().toLowerCase();
   const rows=siteRows().filter(r=>!q||`${r.item_name} ${r.location} ${r.size||''} ${r.make_model||''} ${r.remarks||''}`.toLowerCase().includes(q));
   const used=rows.filter(r=>!isStored(r)),usedSecs=treeHtml(used,invTable,{add:true})+emptyCats();
-  const kept=rows.filter(isStored);
+  const kept=rows.filter(r=>isStored(r)&&!isShackle(r));   // shackles, chain hoists and stainless steel lanyards are not wanted in the store list
   /* one group on screen at a time; while searching, jump to the group that has the matches */
   let grp=S.grp||'use';
   if(q&&grp==='use'&&!used.length&&kept.length)grp='stored';

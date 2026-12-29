@@ -339,3 +339,20 @@ details.notlisted .bar{margin-top:12px}
   .cat .pbox{max-width:150px}
   .cat .pbox .cam{left:4px;bottom:4px;font-size:11px;padding:3px 7px}
 }
+
+/* slings and lifting belts: spreadsheet look */
+.xl{margin:0 0 18px;background:#fff;color:#1f2328;border:1px solid #9aa5a0}
+.xlh{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 12px;background:#1f6f43;color:#fff;font-weight:700}
+.xlh small{font-weight:500}
+.xl .xlt{width:100%;border-collapse:collapse}
+.xl .xlt th,.xl .xlt td{border:1px solid #c5ccc8;padding:7px 10px;text-align:left;color:#1f2328}
+.xl .xlt th{background:#e2efe7}
+.xl .xlt .no{width:56px;text-align:center}
+.xl .xlt .num{width:80px;text-align:right}
+.xl .xlt tbody tr{cursor:pointer}
+.xl .xlt tbody tr:hover{background:#eef6f1}
+.xl .xlt tfoot td{font-weight:700;background:#f2f4f3}
+.xl .tw{border:0;border-radius:0;margin:0}
+.xl .xlt{table-layout:fixed;min-width:480px}
+.xl .xlt th:nth-child(2){width:40%}
+.xl .xlt th{text-transform:none;letter-spacing:0}

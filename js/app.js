@@ -104,12 +104,23 @@ async function uploadPhoto(file,folder){
 /* ---------- one category picture, chosen from any section ---------- */
 const picInput=document.createElement('input');picInput.type='file';picInput.accept='image/*';picInput.hidden=true;document.body.appendChild(picInput);
 let picCat=null;
+/* Fire Fighting Room: one picture per site. Its photo_path holds {"site id":"path"}; an older single path is kept as "old". */
+const isFireRoom=c=>!!(c&&c.parent_id&&canonPlace(c.name)==='Fire Fighting Room');
+const sitePhotos=v=>{if(!v)return {};try{const m=JSON.parse(v);return m&&typeof m==='object'?m:{old:v}}catch(e){return {old:v}}};
+const catPhoto=c=>isFireRoom(c)?sitePhotos(c.photo_path)[S.site]:c.photo_path;
 picInput.onchange=async()=>{
   const f=picInput.files[0];picInput.value='';if(!f||!picCat)return;
+  const cat=catById(picCat),site=S.site;
   toast(t('uploading'));
   try{
     const path=await uploadPhoto(f,'categories');
-    const {error}=await sb.from('categories').update({photo_path:path}).eq('id',picCat);
+    let value=path;
+    if(isFireRoom(cat)){   // read the latest list first, so other sites' pictures are not overwritten
+      const cur=await sb.from('categories').select('photo_path').eq('id',cat.id).single();
+      if(cur.error)throw cur.error;
+      value=JSON.stringify({...sitePhotos(cur.data.photo_path),[site]:path});
+    }
+    const {error}=await sb.from('categories').update({photo_path:value}).eq('id',cat.id);
     if(error)throw error;toast(t('saved'));load();
   }catch(e){fail(e)}
 };
@@ -137,7 +148,7 @@ function siteSelect(){
   return `<select id="siteSel" class="sitesel" aria-label="${t('site')}">${grp('office',t('grp_office'))}${grp('rig',t('grp_rig'))}</select>`;
 }
 /* a coloured category section; `pic` puts the category picture, centred, in the left column */
-const picBox=c=>`<div class="pic"><div class="pbox">${c.photo_path?`<img alt="" src="${esc(photoUrl(c.photo_path))}">`:ICON}<button class="cam" data-catpic="${c.id}">${c.photo_path?t('change_picture'):t('add_picture')}</button></div></div>`;
+const picBox=c=>{const p=catPhoto(c);return `<div class="pic"><div class="pbox">${p?`<img alt="" src="${esc(photoUrl(p))}">`:ICON}<button class="cam" data-catpic="${c.id}">${p?t('change_picture'):t('add_picture')}</button></div></div>`};
 function section(c,body,{pic=true,count='',actions=''}={}){
   const img=pic?picBox(c):'';
   return `<section class="cat ${pic?'':'nopic'}" style="--c:${esc(c.color)}">${img}<div class="cbody"><div class="ch">${esc(c.name)}<small>${count}</small>${actions?`<span class="ca">${actions}</span>`:''}</div>${body}</div></section>`;
@@ -184,7 +195,7 @@ function totalNote(g,lines){
 function invTable(a){
   a=a.slice().sort((x,y)=>x.item_name.localeCompare(y.item_name)||(isReserved(x.location)-isReserved(y.location))||cmpSize(x,y)||String(x.location).localeCompare(String(y.location)));   // other places first, Fire Fighting Room (reserve) lines together at the end
   return `<div class="tw"><table class="tbl"><thead><tr><th>${t('instrument')}</th><th class="num">${t('qty')}</th><th>${t('place')}</th></tr></thead><tbody>${
-    [...groupBy(a,r=>r.item_name)].map(([name,g])=>mergeLines(g).map((m,i,all)=>{const r=m[0],edit=m.length>1?`data-merged="${m.map(x=>x.id).join(',')}"`:`data-edit="${r.id}"`;return `<tr class="${i===0?'first':''}">${i===0?`<td class="inm" rowspan="${all.length}">${isLoto(g[0])||isReserved(g[0].location)?`<div class="inmw">${itemThumb(g[0])}<div class="inmt">${esc(name)}${totalNote(g,all.length)}</div></div>`:`${esc(name)}${totalNote(g,all.length)}`}</td>`:''}<td class="num e" ${edit}>${qtyText({...r,quantity:sum(m)})}</td><td class="e" ${edit}>${esc(r.location||'—')}${rsv(r)}${bkp(r)}${ATTN.includes(r.health)?` ${chip(r.health)}`:''}</td></tr>`}).join('')).join('')}</tbody></table></div>`;
+    [...groupBy(a,r=>r.item_name)].map(([name,g])=>mergeLines(g).map((m,i,all)=>{const r=m[0],edit=m.length>1?`data-merged="${m.map(x=>x.id).join(',')}"`:`data-edit="${r.id}"`;return `<tr class="${i===0?'first':''}">${i===0?`<td class="inm" rowspan="${all.length}">${isLoto(g[0])?`<div class="inmw">${itemThumb(g[0])}<div class="inmt">${esc(name)}${totalNote(g,all.length)}</div></div>`:`${esc(name)}${totalNote(g,all.length)}`}</td>`:''}<td class="num e" ${edit}>${qtyText({...r,quantity:sum(m)})}</td><td class="e" ${edit}>${esc(r.location||'—')}${rsv(r)}${bkp(r)}${ATTN.includes(r.health)?` ${chip(r.health)}`:''}</td></tr>`}).join('')).join('')}</tbody></table></div>`;
 }
 /* big title bar above each of the two groups */
 const groupTitle=(cls,title,sub,units,action='')=>`<div class="grp ${cls}"><div><h2>${title}</h2><p>${sub}</p></div><span class="gn">${fmtNum(units)} ${t('units')}</span>${action}</div>`;
